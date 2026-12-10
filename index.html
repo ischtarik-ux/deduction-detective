@@ -34,5 +34,20 @@ $('hint').onclick=()=>{current().hint=true;$('hintText').hidden=false};$('prev')
 function overview(){if(busy)return;stop();$('player').pause();$('game').hidden=true;$('finish').hidden=false;const n=states.filter(x=>x.done).length;$('report').textContent=n+'/6 recordings ready.';$('caseList').replaceChildren(...states.map((st,i)=>{const row=document.createElement('p'),b=document.createElement('button');b.textContent='Case '+(i+1)+' · '+cases[i][0]+' — '+(st.done?'Ready':'Not recorded');b.onclick=()=>{if(sent)return;index=i;$('finish').hidden=true;$('game').hidden=false;load()};row.append(b);return row}));$('submit').disabled=sent||n!==6;$('status').textContent=n===6?'':'Record all six answers before submitting.'}
 const submissionId=crypto.randomUUID();
 function encode(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve({type:blob.type.split(';')[0],base64:reader.result.split(',')[1]});reader.readAsDataURL(blob)})}
-$('submit').onclick=()=>{$('status').textContent='Microphone test only. Results are not sent. Download recordings if needed.'};
+$('submit').onclick=async()=>{
+ if(states.some(s=>!s.blob)||!$('code').value.trim()||!$('consent').checked){$('status').textContent='Record all six answers, enter your access code and confirm consent.';return;}
+ if(states.some(s=>s.blob.size>2097152)){ $('status').textContent='Each recording must be under 2 MB. Please record the oversized answer again.';return;}
+ const target='deduction_receipt_'+submissionId.replace(/-/g,'');
+ const receipt=window.open('about:blank',target);
+ if(!receipt){$('status').textContent='Allow pop-ups for this site and try again.';return;}
+ receipt.document.body.textContent='Preparing your submission…';
+ $('submit').disabled=true;
+ try{
+ const audio=await Promise.all(states.map(s=>encode(s.blob)));
+ const payload={id:submissionId,accessCode:$('code').value.trim(),consent:true,completed:6,seconds:Math.min(86400,Math.round((Date.now()-started)/1000)),hints:states.filter(s=>s.hint).length,assessment:labels.map((_,i)=>states.filter(s=>s.checks[i]).length),audio};
+ const form=document.createElement('form');form.method='POST';form.action='https://script.google.com/macros/s/AKfycbwkByFrv49BBCGU-jeyT5VSu8W7wxPUcxQbVixN3-NQ9oYyrboUXLVfw6OFjS0zYHZsDA/exec';form.target=target;form.enctype='application/x-www-form-urlencoded';
+ const field=document.createElement('input');field.type='hidden';field.name='payload';field.value=JSON.stringify(payload);form.append(field);document.body.append(form);form.submit();form.remove();
+ $('status').textContent='Check the confirmation tab. Your results are saved only if it says Submission saved. Keep this page open until then.';
+ }catch(e){receipt.close();$('status').textContent='Could not prepare submission. Try again.';}finally{$('submit').disabled=false;}
+};
 </script></body></html>
