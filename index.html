@@ -19,7 +19,7 @@ const current=()=>states[index];
 function stop(){clearInterval(interval);interval=null}
 function clock(n){$('timer').textContent='00:'+String(n).padStart(2,'0')}
 function countdown(n,finish){stop();const end=Date.now()+n*1000;clock(n);interval=setInterval(()=>{let left=Math.max(0,Math.ceil((end-Date.now())/1000));clock(left);if(!left){stop();finish()}},150)}
-function clearAudio(st){if(st.url)URL.revokeObjectURL(st.url);st.blob=null;st.url=null;st.done=false;st.checks.fill(false)}
+function clearAudio(st){invalidateSubmission();if(st.url)URL.revokeObjectURL(st.url);st.blob=null;st.url=null;st.done=false;st.checks.fill(false)}
 function setAudio(st,blob){clearAudio(st);st.blob=blob;st.url=URL.createObjectURL(blob);st.done=true}
 function render(){const st=current();$('audioBox').hidden=!st.blob;if(st.blob){if($('player').getAttribute('src')!==st.url)$('player').src=st.url}else{$('player').removeAttribute('src');$('player').load()}$('review').hidden=!st.done;$('checks').replaceChildren(...labels.map((t,i)=>{const l=document.createElement('label'),b=document.createElement('input');b.type='checkbox';b.checked=st.checks[i];b.onchange=()=>st.checks[i]=b.checked;l.append(b,t);return l}));$('prev').disabled=busy||index===0;$('next').disabled=busy;$('overview').disabled=busy;$('prepare').disabled=busy;$('speak').disabled=busy;$('upload').disabled=busy;$('remove').disabled=busy;$('download').disabled=busy;$('done').hidden=!rec||rec.state!=='recording';$('done').disabled=$('done').hidden;$('cancel').hidden=!busy;$('cancel').disabled=!rec||rec.state!=='recording';$('speak').textContent=st.blob?'Record again':'Start recording';const n=states.filter(x=>x.done).length;document.querySelector('.bar').setAttribute('aria-valuenow',n);$('progress').style.width=n/6*100+'%'}
 function load(){stop();const c=cases[index];$('caseNo').textContent='CASE '+String(index+1).padStart(2,'0')+' / 06';$('title').textContent=c[0];$('scene').replaceChildren(Object.assign(document.createElement('img'),{src:art[c[2]],alt:c[0]}));$('clues').replaceChildren(...c[1].map(t=>{const p=document.createElement('p');p.className='clue';p.textContent=t;return p}));$('hint').hidden=index===5;$('hintText').hidden=!current().hint;$('hintText').textContent=c[3];$('phase').textContent=current().done?'Review':'Preparation';$('micStatus').textContent='';$('upload').value='';clock(20);$('next').textContent=index===5?'Review answers':'Next case';render()}
@@ -32,22 +32,27 @@ $('upload').onchange=()=>{const f=$('upload').files[0];if(!f)return;if(f.size>2*
 $('download').onclick=()=>{const st=current();if(!st.blob)return;const a=document.createElement('a');a.href=st.url;const ext=st.blob.type.includes('mp4')?'m4a':st.blob.type.includes('ogg')?'ogg':st.blob.type.includes('mpeg')?'mp3':st.blob.type.includes('wav')?'wav':'webm';a.download='case-'+(index+1)+'.'+ext;a.click()};
 $('hint').onclick=()=>{current().hint=true;$('hintText').hidden=false};$('prev').onclick=()=>{if(!busy&&index>0){index--;load()}};$('next').onclick=()=>{if(busy)return;if(index<5){index++;load()}else overview()};$('overview').onclick=overview;
 function overview(){if(busy)return;stop();$('player').pause();$('game').hidden=true;$('finish').hidden=false;const n=states.filter(x=>x.done).length;$('report').textContent=n+'/6 recordings ready.';$('caseList').replaceChildren(...states.map((st,i)=>{const row=document.createElement('p'),b=document.createElement('button');b.textContent='Case '+(i+1)+' · '+cases[i][0]+' — '+(st.done?'Ready':'Not recorded');b.onclick=()=>{if(sent)return;index=i;$('finish').hidden=true;$('game').hidden=false;load()};row.append(b);return row}));$('submit').disabled=sent||n!==6;$('status').textContent=n===6?'':'Record all six answers before submitting.'}
-const submissionId=crypto.randomUUID();
+let submissionId=crypto.randomUUID();
+let lastFingerprint=null;
+function invalidateSubmission(){submissionId=crypto.randomUUID();lastFingerprint=null;}
 function encode(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve({type:blob.type.split(';')[0],base64:reader.result.split(',')[1]});reader.readAsDataURL(blob)})}
 $('submit').onclick=async()=>{
  if(states.some(s=>!s.blob)||!$('code').value.trim()||!$('consent').checked){$('status').textContent='Record all six answers, enter your access code and confirm consent.';return;}
  if(states.some(s=>s.blob.size>2097152)){ $('status').textContent='Each recording must be under 2 MB. Please record the oversized answer again.';return;}
- const target='deduction_receipt_'+submissionId.replace(/-/g,'');
+ const target='deduction_receipt_'+crypto.randomUUID().replace(/-/g,'');
  const receipt=window.open('about:blank',target);
  if(!receipt){$('status').textContent='Allow pop-ups for this site and try again.';return;}
  receipt.document.body.textContent='Preparing your submission…';
  $('submit').disabled=true;
  try{
  const audio=await Promise.all(states.map(s=>encode(s.blob)));
+ const fingerprint=JSON.stringify([audio,states.map(s=>[s.hint,s.checks])]);
+ if(lastFingerprint!==null && fingerprint!==lastFingerprint) submissionId=crypto.randomUUID();
+ lastFingerprint=fingerprint;
  const payload={id:submissionId,accessCode:$('code').value.trim(),consent:true,completed:6,seconds:Math.min(86400,Math.round((Date.now()-started)/1000)),hints:states.filter(s=>s.hint).length,assessment:labels.map((_,i)=>states.filter(s=>s.checks[i]).length),audio};
- const form=document.createElement('form');form.method='POST';form.action='https://script.google.com/macros/s/AKfycbwkByFrv49BBCGU-jeyT5VSu8W7wxPUcxQbVixN3-NQ9oYyrboUXLVfw6OFjS0zYHZsDA/exec';form.target=target;form.enctype='application/x-www-form-urlencoded';
+ const form=document.createElement('form');form.method='POST';form.action='https://script.google.com/macros/s/AKfycbwkByFrv49BBCGU-jeyT5VSu8W7wxPUcxQbVixN3-NQ9oYyrboUXLVfw6OFjS0zYHZsDA/exec';form.target=target;form.enctype='multipart/form-data';
  const field=document.createElement('input');field.type='hidden';field.name='payload';field.value=JSON.stringify(payload);form.append(field);document.body.append(form);form.submit();form.remove();
- $('status').textContent='Check the confirmation tab. Your results are saved only if it says Submission saved. Keep this page open until then.';
+ $('status').textContent='Check the confirmation tab. Check the receipt ID and the number of saved recordings. A repeat receipt means no new files were created. Keep this page open until then.';
  }catch(e){receipt.close();$('status').textContent='Could not prepare submission. Try again.';}finally{$('submit').disabled=false;}
 };
 </script></body></html>
